@@ -21,8 +21,10 @@ class OutfitFormScreen extends ConsumerStatefulWidget {
     this.outfit,
     this.copyFrom,
     this.initialItems = const [],
+    this.initialTagId,
   }) : assert(outfit == null || copyFrom == null);
   final List<WardrobeItem> initialItems;
+  final String? initialTagId;
   final Outfit? outfit;
   final Outfit? copyFrom;
 
@@ -90,7 +92,11 @@ class _OutfitFormScreenState extends ConsumerState<OutfitFormScreen> {
     _imageDraft = ImageDraft(delete: ref.read(imageStoreProvider).delete);
     final outfit = widget.outfit ?? widget.copyFrom;
     _name.text = outfit?.name ?? '';
-    _tagIds.addAll(outfit?.tags ?? const <String>[]);
+    if (outfit != null) {
+      _tagIds.addAll(outfit.tags);
+    } else if (widget.initialTagId case final tagId?) {
+      _tagIds.add(tagId);
+    }
     _notes.text = outfit?.notes ?? '';
     _entries.addAll(outfit?.entries ?? []);
     _coverPaths.addAll(widget.outfit?.photos ?? const []);

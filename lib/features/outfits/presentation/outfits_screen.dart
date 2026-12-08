@@ -465,9 +465,10 @@ class _OutfitsScreenState extends ConsumerState<OutfitsScreen> {
 
   void _openNewOutfit() {
     _exitTagEditing();
+    final tagId = _detailId ?? _primaryId;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const OutfitFormScreen()),
+      MaterialPageRoute(builder: (_) => OutfitFormScreen(initialTagId: tagId)),
     );
   }
 

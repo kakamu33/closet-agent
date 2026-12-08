@@ -339,8 +339,13 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
                   return result == 0 ? a.id.compareTo(b.id) : result;
                 });
                 final overview = _WardrobeOverview(
-                  items: items,
+                  items: filtered,
                   outfits: outfitState,
+                  countLabel: _detailId != null
+                      ? '细分单品'
+                      : _primaryId != null
+                      ? '分类单品'
+                      : '总单品',
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -779,11 +784,13 @@ class _WardrobeOverview extends StatelessWidget {
   const _WardrobeOverview({
     required this.items,
     required this.outfits,
+    required this.countLabel,
     required this.onTap,
   });
 
   final List<WardrobeItem> items;
   final AsyncValue<List<Outfit>> outfits;
+  final String countLabel;
   final VoidCallback onTap;
 
   @override
@@ -855,7 +862,7 @@ class _WardrobeOverview extends StatelessWidget {
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        '总单品',
+                        countLabel,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 10,
@@ -880,6 +887,7 @@ class _WardrobeOverview extends StatelessWidget {
                     const Expanded(
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
                         child: Text(
                           '搭配利用率',
                           style: TextStyle(
