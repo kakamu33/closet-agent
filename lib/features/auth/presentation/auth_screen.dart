@@ -1,3 +1,4 @@
+import '../../../core/widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -155,9 +156,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               .sendRegistrationVerificationCode(email: _email.text);
           if (mounted) {
             setState(() => _registrationVerificationId = id);
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('验证码已发送到邮箱，请在 10 分钟内完成验证。')),
-            );
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(AppNotice(message: '验证码已发送到邮箱，请在 10 分钟内完成验证。'));
           }
           return;
         }
@@ -174,9 +175,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             .read(authRepositoryProvider)
             .requestPasswordReset(email: _email.text);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('本地测试版已保留找回流程，接入云端后将发送邮箱验证码。')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(AppNotice(message: '本地测试版已保留找回流程，接入云端后将发送邮箱验证码。'));
         }
       }
     } on AuthException catch (error) {
@@ -192,7 +193,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   String get _title => switch (_mode) {
     _AuthMode.login => '欢迎回来',
-    _AuthMode.register => '创建你的叠序账号',
+    _AuthMode.register => '创建你的翻翻账号',
     _AuthMode.reset => '找回密码',
   };
 

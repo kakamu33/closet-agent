@@ -36,3 +36,7 @@ android/app/release
 
 # Isolated PostgreSQL test dependencies
 test/database/node_modules/
+
+# Independent Agent backend dependencies and local artifacts
+backend/node_modules/
+backend/coverage/

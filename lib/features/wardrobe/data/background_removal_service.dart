@@ -1,3 +1,6 @@
+import '../../../core/media/apple_subject_cutout.dart';
+import 'package:flutter/services.dart';
+import '../../../core/media/image_thumbnail.dart';
 import 'dart:convert';
 import '../../../core/cloudbase/cloudbase_client.dart';
 import '../../../core/media/cloud_media_store.dart';
@@ -16,12 +19,43 @@ class BackgroundRemovalService {
     required this.client,
     required this.token,
     required this.userId,
+    this.localCutout = const AppleSubjectCutout(),
+    this.imageStore = const ImageStore(),
   });
+  final ImageStore imageStore;
+  final AppleSubjectCutout localCutout;
   final CloudBaseClient client;
   final Future<String?> Function() token;
   final Future<String?> Function() userId;
 
-  Future<String> removeBackground({required String imagePath}) async {
+  Future<String> removeBackground({
+    required String imagePath,
+    bool cloud = false,
+  }) async {
+    if (cloud) return _removeCloud(imagePath);
+    final owner = await userId();
+    try {
+      final store = imageStore;
+      final bytes = imagePath.startsWith('storage://')
+          ? await CloudMediaStore(
+              client: client,
+              local: store,
+              ownerId: owner,
+            ).read(imagePath, await token() ?? '')
+          : await store.readBytes(imagePath);
+      final output = await localCutout.remove(bytes);
+      if (await userId() != owner) {
+        throw const BackgroundRemovalException('账号已切换，本次抠图已停止');
+      }
+      return store.persistBytes(output);
+    } on PlatformException catch (error) {
+      throw BackgroundRemovalException(error.message ?? '本地抠图失败，可选择云端处理');
+    } on MissingPluginException {
+      throw const BackgroundRemovalException('本地抠图需要重新安装新版 iOS App，也可选择云端处理');
+    }
+  }
+
+  Future<String> _removeCloud(String imagePath) async {
     try {
       final owner = await userId();
       final accessToken = await token();
@@ -31,13 +65,19 @@ class BackgroundRemovalService {
       if (await userId() != owner) {
         throw const BackgroundRemovalException('账号已切换，本次抠图已停止');
       }
-      const local = ImageStore();
+      final local = imageStore;
       final media = CloudMediaStore(
         client: client,
         local: local,
         ownerId: owner,
       );
-      final bytes = await media.read(imagePath, accessToken);
+      var bytes = await media.read(imagePath, accessToken);
+      if (bytes.length > 4 * 1024 * 1024) {
+        for (final edge in [2048, 1536, 1024]) {
+          bytes = await resizeImageBytes(bytes, edge);
+          if (bytes.length <= 4 * 1024 * 1024) break;
+        }
+      }
       if (bytes.length > 4 * 1024 * 1024) {
         throw const BackgroundRemovalException('抠图图片不能超过 4MB，请先压缩图片');
       }

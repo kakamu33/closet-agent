@@ -1,7 +1,7 @@
-# 叠序 / closet-agent
+# 翻翻 / closet-agent
 
 Flutter 衣橱应用，使用 Riverpod、SQLite / Web localStorage、CloudBase Auth 与 PostgreSQL。
-支持衣物、搭配、标签、自由画布和服务端抠图。当前没有大模型 Agent 执行模块。
+支持衣物、搭配、标签、自由画布和服务端抠图。搭配 Agent 后端位于独立的 `backend/` 工程，客户端与后端同仓库管理、分别构建部署。
 
 ## 本地运行
 
@@ -12,6 +12,15 @@ Flutter 衣橱应用，使用 Riverpod、SQLite / Web localStorage、CloudBase A
 
 `.env` 会作为公开客户端资源打包，只能放公开配置。Poof Key 必须配置在云函数环境中。
 本地没有配置 Bucket 时，修改仍会保存在本机，图片同步会明确显示待重试。
+
+## Agent 后端
+
+```sh
+npm --prefix backend test
+npm --prefix backend run package
+```
+
+生成搭配和识别函数 ZIP，按 [衣物识别部署说明](docs/recognition-deployment.md) 配置持久队列与工作函数；搭配包仍为 `build/wardrobeAgent.zip`。详见 [后端工程说明](backend/README.md)。
 
 ## 架构与部署
 

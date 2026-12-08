@@ -1,3 +1,4 @@
+import '../../../core/widgets/app_notice.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -150,9 +151,8 @@ class _WardrobeCanvasScreenState extends ConsumerState<WardrobeCanvasScreen> {
     _saveLayout(item.id);
   }
 
-  void _notice(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void _notice(String message) =>
+      ScaffoldMessenger.of(context).showSnackBar(AppNotice(message: message));
 
   void _changeLayer(String id, _LayerAction action) {
     final values = _zIndexes.values;

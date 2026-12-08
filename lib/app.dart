@@ -14,7 +14,7 @@ class DiexuApp extends ConsumerWidget {
     final session = ref.watch(authSessionProvider);
     return MaterialApp(
       key: ValueKey(session.value?.id ?? 'signed-out'),
-      title: '叠序',
+      title: '翻翻',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       home: session.when(

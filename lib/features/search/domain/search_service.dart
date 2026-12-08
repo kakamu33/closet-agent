@@ -26,17 +26,25 @@ class SearchService {
     final wardrobeTagNames = {for (final tag in wardrobeTags) tag.id: tag.name};
     final outfitTagNames = {for (final tag in outfitTags) tag.id: tag.name};
 
-    final matchedItems = items.where((item) => _contains(keyword, _itemText(item, wardrobeTagNames))).toList();
+    final matchedItems = items
+        .where((item) => _contains(keyword, _itemText(item, wardrobeTagNames)))
+        .toList();
     final matchedOutfits = outfits.where((outfit) {
       final ownText = [
         outfit.name,
         outfit.notes,
         ...outfit.tags.map((id) => outfitTagNames[id] ?? wardrobeTagNames[id]),
       ].whereType<String>().join(' ');
-      final entryText = outfit.entries.map((entry) {
-        final linkedItem = entry.itemId == null ? null : itemById[entry.itemId];
-        return linkedItem == null ? entry.name : '${entry.name} ${_itemText(linkedItem, wardrobeTagNames)}';
-      }).join(' ');
+      final entryText = outfit.entries
+          .map((entry) {
+            final linkedItem = entry.itemId == null
+                ? null
+                : itemById[entry.itemId];
+            return linkedItem == null
+                ? entry.name
+                : '${entry.name} ${_itemText(linkedItem, wardrobeTagNames)}';
+          })
+          .join(' ');
       return _contains(keyword, '$ownText $entryText');
     }).toList();
 
@@ -51,8 +59,8 @@ class SearchService {
     ...item.tagIds.map((id) => tagNames[id]),
   ].whereType<String>().join(' ');
 
-  static bool _contains(String keyword, String text) => _normalize(text).contains(keyword);
+  static bool _contains(String keyword, String text) =>
+      _normalize(text).contains(keyword);
 
   static String _normalize(String value) => value.trim().toLowerCase();
 }
-

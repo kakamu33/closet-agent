@@ -1,3 +1,6 @@
+import '../../../core/widgets/app_field.dart';
+import '../../../core/widgets/app_notice.dart';
+import 'styling_preferences_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -70,6 +73,15 @@ class SettingsScreen extends ConsumerWidget {
                     onTap: () => _importLegacy(context, ref),
                   ),
                 _SettingsRow(
+                  title: '穿搭偏好',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const StylingPreferencesScreen(),
+                    ),
+                  ),
+                ),
+                _SettingsRow(
                   title: '账号与安全',
                   onTap: () => Navigator.push(
                     context,
@@ -84,9 +96,9 @@ class SettingsScreen extends ConsumerWidget {
                     ('衣物与搭配', '单品、搭配和分类会同步到当前账号。未完成同步的修改保留在本机，可在个人页查看状态并重试。'),
                     (
                       '照片与抠图',
-                      '图片云存储可用时，头像、单品和搭配照片会随数据上传；未能上传时保留在本机。使用抠图功能需要将照片上传至抠图服务处理。',
+                      '图片云存储可用时，头像、单品和搭配照片会随数据上传；未能上传时保留在本机。苹果本地抠图在设备内处理；选择云端抠图时，照片会上传至 Poof。',
                     ),
-                    ('个人资料', '昵称、签名和头像会同步到当前账号。离线修改保留在本机，多端冲突需要你确认保留哪一份。'),
+                    ('个人资料', '昵称、签名、头像和穿搭偏好会同步到当前账号。离线修改保留在本机，多端冲突需要你确认保留哪一份。'),
                     ('仅在此设备保存', '线上衣柜布局、未录入草稿和自定义颜色候选保存在当前设备。'),
                     (
                       '删除账号',
@@ -98,15 +110,18 @@ class SettingsScreen extends ConsumerWidget {
                   title: '使用帮助',
                   onTap: () => _openInfo(context, '使用帮助', const [
                     ('整理衣橱', '在衣橱页添加衣物，填写名称并选择分类。长按分类可进入编辑和拖动排序模式。'),
-                    ('保存搭配', '在搭配页创建搭配，组合已有单品，也可以手动填写其他单品。AI 帮我搭配尚未开放。'),
+                    (
+                      '保存搭配',
+                      '在搭配页创建搭配，组合已有单品，也可以手动填写其他单品。也可以让搭配助手使用已有单品生成草稿，满意后再保存。',
+                    ),
                     ('线上衣柜', '把衣物放在可以拖动、分区的白板上，按自己的收纳习惯整理。布局仅保存在当前设备。'),
                     ('同步遇到问题', '保留当前设备的数据，联网后点击同步按钮重试。照片未上传时，请勿清除浏览器数据或卸载应用。'),
                   ]),
                 ),
                 _SettingsRow(
-                  title: '关于叠序',
-                  onTap: () => _openInfo(context, '关于叠序', const [
-                    ('叠序', '整理已有衣物，记录喜欢的搭配。'),
+                  title: '关于翻翻',
+                  onTap: () => _openInfo(context, '关于翻翻', const [
+                    ('翻翻', '整理已有衣物，记录喜欢的搭配。'),
                     ('当前版本', '1.0.0'),
                   ]),
                 ),
@@ -194,7 +209,7 @@ class _ProfileHeader extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12,
-                      color: Color(0xFF807B74),
+                      color: Color(0xFF706A62),
                     ),
                   ),
                 ],
@@ -455,7 +470,7 @@ class _DeleteAccountCard extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('输入内容不匹配，已取消注销')));
+          ..showSnackBar(AppNotice(message: '输入内容不匹配，已取消注销'));
       }
       return;
     }
@@ -472,7 +487,7 @@ class _DeleteAccountCard extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('注销失败：$error')));
+          ..showSnackBar(AppNotice(message: '注销失败：$error'));
       }
     }
   }
@@ -563,7 +578,7 @@ class _ProfileEditScreenState extends ConsumerState<_ProfileEditScreen> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('头像读取失败，请重试')));
+        ).showSnackBar(AppNotice(message: '头像读取失败，请重试'));
       }
     }
   }
@@ -579,6 +594,9 @@ class _ProfileEditScreenState extends ConsumerState<_ProfileEditScreen> {
             UserProfile(
               id: widget.profile.id,
               syncVersion: widget.profile.syncVersion,
+              stylingPreferences: (await ref.read(
+                userProfileProvider.future,
+              )).stylingPreferences,
               nickname: _nickname.text.trim(),
               signature: _signature.text.trim(),
               avatarPath: _avatarPath,
@@ -589,7 +607,7 @@ class _ProfileEditScreenState extends ConsumerState<_ProfileEditScreen> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('资料保存失败，请重试')));
+        ).showSnackBar(AppNotice(message: '资料保存失败，请重试'));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -608,10 +626,7 @@ class _ProfileEditScreenState extends ConsumerState<_ProfileEditScreen> {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         leading: BackButton(onPressed: _saving ? null : _requestLeave),
-        title: const Text(
-          '编辑资料',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
-        ),
+        title: const Text('编辑资料'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -682,7 +697,7 @@ class _ProfileEditScreenState extends ConsumerState<_ProfileEditScreen> {
               style: TextStyle(
                 fontSize: 12,
                 height: 1.5,
-                color: Color(0xFF918A82),
+                color: Color(0xFF706A62),
               ),
             ),
           ],
@@ -708,49 +723,20 @@ class _ProfileField extends StatelessWidget {
   final bool enabled;
   final String? Function(String?)? validator;
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: const TextStyle(fontSize: 12, color: Color(0xFF807B74)),
+  Widget build(BuildContext context) => AppField(
+    label: label,
+    child: TextFormField(
+      controller: controller,
+      enabled: enabled,
+      maxLength: maxLength,
+      minLines: lines,
+      maxLines: lines,
+      validator: validator,
+      style: const TextStyle(fontSize: 16, height: 1.5),
+      decoration: const InputDecoration(
+        counterStyle: TextStyle(fontSize: 12, color: Color(0xFF706A62)),
       ),
-      const SizedBox(height: 4),
-      TextFormField(
-        controller: controller,
-        enabled: enabled,
-        maxLength: maxLength,
-        minLines: lines,
-        maxLines: lines,
-        validator: validator,
-        style: const TextStyle(
-          fontSize: 15,
-          height: 1.6,
-          color: Color(0xFF2D2C29),
-        ),
-        textInputAction: lines == 1
-            ? TextInputAction.next
-            : TextInputAction.newline,
-        decoration: InputDecoration(
-          filled: false,
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-          border: const UnderlineInputBorder(
-            borderSide: BorderSide(color: Color(0xFFE5E0D9)),
-          ),
-          enabledBorder: const UnderlineInputBorder(
-            borderSide: BorderSide(color: Color(0xFFE5E0D9)),
-          ),
-          focusedBorder: const UnderlineInputBorder(
-            borderSide: BorderSide(color: Color(0xFF9A8672)),
-          ),
-          disabledBorder: const UnderlineInputBorder(
-            borderSide: BorderSide(color: Color(0xFFE5E0D9)),
-          ),
-          counterStyle: const TextStyle(fontSize: 11, color: Color(0xFF918A82)),
-        ),
-      ),
-    ],
+    ),
   );
 }
 
@@ -814,12 +800,12 @@ Future<void> _importLegacy(BuildContext context, WidgetRef ref) async {
     ref.invalidate(outfitTagsProvider);
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('旧数据已导入，待同步内容会保留到云端确认')));
+    ).showSnackBar(AppNotice(message: '旧数据已导入，待同步内容会保留到云端确认'));
   } catch (_) {
     if (context.mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('导入未完成，原始数据仍保留，可稍后重试')));
+      ).showSnackBar(AppNotice(message: '导入未完成，原始数据仍保留，可稍后重试'));
     }
   }
 }

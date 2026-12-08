@@ -216,7 +216,7 @@ async function deleteAccountAndData(userId) {
 
   // One anonymous block is one PostgreSQL statement and one transaction.
   // An exception rolls back every DELETE, including earlier tables.
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+  if (!/^(?:[0-9]{1,20}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(userId)) {
     throw new Error('Invalid user identifier');
   }
   const deletes = OWNED_TABLES.map(table =>
@@ -224,6 +224,12 @@ async function deleteAccountAndData(userId) {
   await client.ExecutePGSql({
     EnvId: TCB_ENV,
     Sql: `DO $delete_account$ BEGIN
+      IF to_regclass('public.closet_recognition_jobs') IS NOT NULL THEN
+        DELETE FROM public.closet_recognition_jobs WHERE user_id = '${userId}';
+      END IF;
+      IF to_regclass('public.assistant_sessions') IS NOT NULL THEN
+        DELETE FROM public.assistant_sessions WHERE user_id = '${userId}';
+      END IF;
       ${deletes}
       DELETE FROM auth.users WHERE id = '${userId}';
     END $delete_account$;`,

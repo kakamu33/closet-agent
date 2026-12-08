@@ -1,6 +1,9 @@
+import '../../../core/widgets/app_notice.dart';
+import '../../../core/widgets/category_bar.dart';
+import '../../../core/widgets/collection_header.dart';
 import '../../../core/media/batch_photo_processor.dart';
 import '../../../core/media/batch_photo_sheet.dart';
-import 'dart:async';
+import '../../../core/media/ai_photo_sheet.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,11 +13,16 @@ import '../../../core/widgets/category_picker.dart';
 import '../../../core/widgets/record_selection.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/item_image.dart';
+import '../../outfits/domain/outfit.dart';
+import '../../assistant/presentation/assistant_screen.dart';
 import '../../search/presentation/search_results_screen.dart';
 import '../../shell/app_shell.dart';
+import '../../settings/presentation/settings_screen.dart';
+import '../domain/wardrobe_item.dart';
 import '../domain/wardrobe_tag.dart';
 import 'item_detail_screen.dart';
 import 'item_form_screen.dart';
+import '../batch/batch_import_controller.dart';
 import '../batch/batch_import_screen.dart';
 import 'wardrobe_canvas_screen.dart';
 
@@ -60,20 +68,10 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
   Future<void> _batchPhotos(BatchPhotoOperation operation) async {
     if (_bulkBusy || _selectedRecords.isEmpty) return;
     final owner = ref.read(authSessionProvider).value?.id;
-    final controller = ref.read(wardrobeItemsProvider.notifier);
     final ids = _selectedRecords.toList();
     setState(() => _bulkBusy = true);
     try {
-      await showBatchPhotoSheet(
-        context,
-        ref,
-        ids: ids,
-        operation: operation,
-        read: (id) async => (await ref.read(
-          wardrobeItemsProvider.future,
-        )).where((i) => i.id == id).firstOrNull,
-        save: controller.replacePhotos,
-      );
+      await showBatchPhotoSheet(context, ref, ids: ids, operation: operation);
     } finally {
       if (mounted && ref.read(authSessionProvider).value?.id == owner) {
         setState(() => _bulkBusy = false);
@@ -183,6 +181,7 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
     _visibleRecords = {};
     final tagState = ref.watch(wardrobeTagsProvider);
     final itemState = ref.watch(wardrobeItemsProvider);
+    final outfitState = ref.watch(outfitsProvider);
     // Hide the FAB only when the alternative recording CTA can be rendered.
     final showsEmptyWardrobe =
         tagState.asData != null &&
@@ -198,36 +197,19 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          titleSpacing: 18,
-          title: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _WardrobeLogo(),
-              SizedBox(width: 9),
-              Text(
-                '衣橱',
-                style: TextStyle(
-                  fontFamily: 'LXGWWenKai',
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF5C3A20),
-                  letterSpacing: .4,
-                ),
-              ),
-            ],
-          ),
+          titleSpacing: 20,
+          title: const CollectionTitle('衣橱', 'WARDROBE'),
           actions: [
             if (!_selecting)
               Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: TextButton.icon(
+                padding: const EdgeInsets.only(right: 10),
+                child: FilledButton.tonalIcon(
                   style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFF6F6257),
-                    minimumSize: const Size(48, 44),
+                    foregroundColor: const Color(0xFF51483F),
+                    backgroundColor: const Color(0xFFF0EDE7),
+                    minimumSize: const Size(0, 42),
                     textStyle: const TextStyle(fontSize: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                    shape: const StadiumBorder(),
                   ),
                   onPressed: () => Navigator.push(
                     context,
@@ -235,11 +217,37 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
                       builder: (_) => const WardrobeCanvasScreen(),
                     ),
                   ),
-                  icon: const Icon(
-                    Icons.dashboard_customize_outlined,
-                    size: 19,
-                  ),
+                  icon: const Icon(Icons.cloud_outlined, size: 18),
                   label: const Text('线上衣柜'),
+                ),
+              ),
+            if (!_selecting)
+              IconButton.filledTonal(
+                tooltip: '搜索衣物',
+                onPressed: () {
+                  _exitTagEditing();
+                  _openSearch('');
+                },
+                icon: const Icon(Icons.search_rounded),
+              ),
+            if (!_selecting)
+              Padding(
+                padding: const EdgeInsets.only(left: 2, right: 12),
+                child: CircleAvatar(
+                  radius: 20,
+                  backgroundColor: const Color(0xFFE9E2D9),
+                  child: IconButton(
+                    tooltip: '个人中心',
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                    ),
+                    icon: const Icon(
+                      Icons.person_outline_rounded,
+                      size: 20,
+                      color: Color(0xFF51483F),
+                    ),
+                  ),
                 ),
               ),
           ],
@@ -254,6 +262,22 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
                 onCancel: _cancelSelection,
                 onRemoveBackground: () =>
                     _batchPhotos(BatchPhotoOperation.removeBackground),
+                onAiEdit: () => startAiPhotoEdit(
+                  context,
+                  ref,
+                  scope: 'wardrobe',
+                  photos: [
+                    for (final item
+                        in ref.read(wardrobeItemsProvider).value ?? [])
+                      if (_selectedRecords.contains(item.id) &&
+                          item.imagePath != null)
+                        {
+                          'id': item.id,
+                          'name': item.name,
+                          'path': item.imagePath!,
+                        },
+                  ],
+                ),
                 onEditImages: () => _batchPhotos(BatchPhotoOperation.transform),
                 onMove: () => _bulkAction(true),
                 onDelete: () => _bulkAction(false),
@@ -271,6 +295,7 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
                 icon: const Icon(Icons.add, size: 20),
                 label: const Text('录入', style: TextStyle(fontSize: 14)),
               ),
+        floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
         body: tagState.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => Center(child: Text('标签加载失败：$error')),
@@ -279,442 +304,329 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
             final details = _primaryId == null
                 ? <WardrobeTag>[]
                 : tags.where((tag) => tag.parentId == _primaryId).toList();
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-                  child: Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFCFBF8),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: const Color(0xFFE5E0D9),
-                        width: 1,
-                      ),
-                    ),
-                    child: Center(
-                      child: TextField(
-                        textAlignVertical: TextAlignVertical.center,
-                        style: const TextStyle(
-                          fontFamily: 'SourceHanSansCN',
-                          fontSize: 14,
-                          color: Color(0xFF382C20),
-                        ),
-                        decoration: const InputDecoration(
-                          filled: false,
-                          fillColor: Colors.transparent,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          disabledBorder: InputBorder.none,
-                          isDense: true,
-                          prefixIcon: Icon(
-                            Icons.search_rounded,
-                            color: Color(0xFF796F65),
-                            size: 18,
-                          ),
-                          prefixIconConstraints: BoxConstraints(
-                            minWidth: 40,
-                            minHeight: 44,
-                          ),
-                          hintText: '搜索名称、标签、颜色',
-                          hintStyle: TextStyle(
-                            fontFamily: 'SourceHanSansCN',
-                            fontSize: 14,
-                            color: Color(0xFF796F65),
-                          ),
-                          contentPadding: EdgeInsets.symmetric(vertical: 11),
-                        ),
-                        readOnly: true,
-                        onTap: () {
-                          _exitTagEditing();
-                          _openSearch('');
-                        },
-                        onSubmitted: (query) {
-                          _exitTagEditing();
-                          _openSearch(query);
-                        },
-                      ),
+            return itemState.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => EmptyState(
+                icon: Icons.error_outline,
+                title: '衣橱加载失败',
+                message: '$error',
+              ),
+              data: (items) {
+                final visibleTagIds = _detailId != null
+                    ? <String>{_detailId!}
+                    : _primaryId == null
+                    ? <String>{}
+                    : <String>{
+                        _primaryId!,
+                        ...tags
+                            .where((tag) => tag.parentId == _primaryId)
+                            .map((tag) => tag.id),
+                      };
+                final filtered = items
+                    .where(
+                      (item) =>
+                          visibleTagIds.isEmpty ||
+                          item.tagIds.any(visibleTagIds.contains),
+                    )
+                    .toList();
+                _visibleRecords = filtered.map((item) => item.id).toSet();
+                filtered.sort((a, b) {
+                  final result = switch (_sort) {
+                    _WardrobeSort.newest => b.createdAt.compareTo(a.createdAt),
+                    _WardrobeSort.oldest => a.createdAt.compareTo(b.createdAt),
+                    _WardrobeSort.name => a.name.compareTo(b.name),
+                  };
+                  return result == 0 ? a.id.compareTo(b.id) : result;
+                });
+                final overview = _WardrobeOverview(
+                  items: items,
+                  outfits: outfitState,
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const WardrobeCanvasScreen(),
                     ),
                   ),
-                ),
-                _TagRow(
-                  tags: primary,
-                  selectedId: _primaryId,
-                  allLabel: '全部',
-                  onSelect: (id) => setState(() {
-                    _primaryId = id;
-                    _detailId = null;
-                  }),
-                  onAdd: () => _editTag(),
-                  onEdit: (tag) => _editTag(tag: tag),
-                  onDelete: _deleteTag,
-                  editing: _editingTags,
-                  onStartEditing: _enterTagEditing,
-                  onStartEditingTag: (_) => _enterTagEditing(),
-                  onReorder: (oldIndex, newIndex) =>
-                      _reorderTags(primary, oldIndex, newIndex),
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: _editingTags
-                        ? () => setState(() => _editingTags = false)
-                        : null,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_primaryId != null)
-                          _DetailTags(
-                            tags: details,
-                            selectedId: _detailId,
-                            onSelect: (id) => setState(() => _detailId = id),
-                            onAdd: () => _editTag(parentId: _primaryId),
-                            onEdit: (tag) => _editTag(tag: tag),
-                            onDelete: _deleteTag,
-                            editing: _editingTags,
-                            onStartEditing: _enterTagEditing,
-                            onStartEditingTag: (_) => _enterTagEditing(),
-                            onReorder: (oldIndex, newIndex) =>
-                                _reorderTags(details, oldIndex, newIndex),
-                          ),
-                        Expanded(
-                          child: itemState.when(
-                            loading: () => const Center(
-                              child: CircularProgressIndicator(),
-                            ),
-                            error: (error, _) => EmptyState(
-                              icon: Icons.error_outline,
-                              title: '衣橱加载失败',
-                              message: '$error',
-                            ),
-                            data: (items) {
-                              final visibleTagIds = _detailId != null
-                                  ? <String>{_detailId!}
-                                  : _primaryId == null
-                                  ? <String>{}
-                                  : <String>{
-                                      _primaryId!,
-                                      ...tags
-                                          .where(
-                                            (tag) => tag.parentId == _primaryId,
-                                          )
-                                          .map((tag) => tag.id),
-                                    };
-                              final filtered = items
-                                  .where(
-                                    (item) =>
-                                        (visibleTagIds.isEmpty ||
-                                            item.tagIds.any(
-                                              visibleTagIds.contains,
-                                            )) &&
-                                        true,
-                                  )
-                                  .toList();
-                              if (items.isEmpty) {
-                                return EmptyState(
-                                  icon: Icons.checkroom_outlined,
-                                  illustration: const _WardrobeIllustration(),
-                                  title: '把第一件衣服放进衣橱',
-                                  message: '拍照或从相册选择，建立你的单品记录。',
-                                  action: FilledButton.icon(
-                                    onPressed: _openNewItem,
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF805A3B),
-                                      foregroundColor: Colors.white,
-                                      minimumSize: const Size(0, 48),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 20,
-                                        vertical: 12,
-                                      ),
-                                      textStyle: const TextStyle(fontSize: 14),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.add, size: 18),
-                                    label: const Text('添加第一件衣物'),
-                                  ),
-                                );
-                              }
-                              if (filtered.isEmpty) {
-                                return const EmptyState(
-                                  icon: Icons.search_off,
-                                  title: '这个分类还没有衣物',
-                                  message: '添加衣物时选择此分类，或切换分类查看。',
-                                );
-                              }
-                              _visibleRecords = filtered
-                                  .map((item) => item.id)
-                                  .toSet();
-                              filtered.sort((a, b) {
-                                final result = switch (_sort) {
-                                  _WardrobeSort.newest => b.createdAt.compareTo(
-                                    a.createdAt,
-                                  ),
-                                  _WardrobeSort.oldest => a.createdAt.compareTo(
-                                    b.createdAt,
-                                  ),
-                                  _WardrobeSort.name => a.name.compareTo(
-                                    b.name,
-                                  ),
-                                };
-                                return result == 0
-                                    ? a.id.compareTo(b.id)
-                                    : result;
-                              });
-                              return Column(
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      20,
-                                      0,
-                                      12,
-                                      4,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            '共 ${filtered.length} 件',
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFF807B74),
-                                            ),
-                                          ),
-                                        ),
-                                        PopupMenuButton<_WardrobeSort>(
-                                          tooltip: '排序',
-                                          position: PopupMenuPosition.under,
-                                          offset: const Offset(0, 4),
-                                          color: const Color(0xFFFCFBF8),
-                                          surfaceTintColor: Colors.transparent,
-                                          shadowColor: const Color(0x24000000),
-                                          elevation: 4,
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                width: 148,
-                                              ),
-                                          menuPadding:
-                                              const EdgeInsets.symmetric(
-                                                vertical: 4,
-                                              ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              12,
-                                            ),
-                                            side: const BorderSide(
-                                              color: Color(0xFFE7E2DA),
-                                            ),
-                                          ),
-                                          onSelected: (value) =>
+                );
+                return Column(
+                  children: [
+                    if (!_selecting) overview,
+                    CategoryBar(
+                      tags: primary,
+                      selectedId: _primaryId,
+                      allLabel: '全部',
+                      onSelect: (id) => setState(() {
+                        _primaryId = id;
+                        _detailId = null;
+                      }),
+                      onAdd: () => _editTag(),
+                      onEdit: (tag) => _editTag(tag: tag),
+                      onDelete: _deleteTag,
+                      editing: _editingTags,
+                      onStartEditing: _enterTagEditing,
+                      onFinishEditing: () =>
+                          setState(() => _editingTags = false),
+                      onStartEditingTag: (_) => _enterTagEditing(),
+                      onReorder: (oldIndex, newIndex) =>
+                          _reorderTags(primary, oldIndex, newIndex),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: _editingTags
+                            ? () => setState(() => _editingTags = false)
+                            : null,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_primaryId != null)
+                              SecondaryCategoryBar(
+                                tags: details,
+                                selectedId: _detailId,
+                                onSelect: (id) =>
+                                    setState(() => _detailId = id),
+                                onAdd: () => _editTag(parentId: _primaryId),
+                                onEdit: (tag) => _editTag(tag: tag),
+                                onDelete: _deleteTag,
+                                editing: _editingTags,
+                                onStartEditing: _enterTagEditing,
+                                onStartEditingTag: (_) => _enterTagEditing(),
+                                onReorder: (oldIndex, newIndex) =>
+                                    _reorderTags(details, oldIndex, newIndex),
+                              ),
+                            Expanded(
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final columns = constraints.maxWidth < 280
+                                      ? 1
+                                      : (constraints.maxWidth / 200)
+                                            .floor()
+                                            .clamp(2, 6);
+                                  final cardWidth =
+                                      (constraints.maxWidth -
+                                          40 -
+                                          (columns - 1) * 12) /
+                                      columns;
+                                  final textScale = MediaQuery.textScalerOf(
+                                    context,
+                                  ).scale(1);
+                                  return CustomScrollView(
+                                    primary: false,
+                                    slivers: [
+                                      SliverToBoxAdapter(
+                                        child: CollectionListToolbar(
+                                          title: _primaryId == null
+                                              ? '全部单品'
+                                              : '分类单品',
+                                          count: filtered.length,
+                                          sort: _sort,
+                                          sortOptions: _WardrobeSort.values,
+                                          sortLabel: _sortLabel,
+                                          onSort: (value) =>
                                               setState(() => _sort = value),
-                                          itemBuilder: (_) => [
-                                            for (final value
-                                                in _WardrobeSort.values)
-                                              PopupMenuItem(
-                                                value: value,
-                                                height: 44,
+                                        ),
+                                      ),
+                                      if (items.isEmpty)
+                                        SliverFillRemaining(
+                                          hasScrollBody: false,
+                                          child: EmptyState(
+                                            icon: Icons.checkroom_outlined,
+                                            illustration:
+                                                const _WardrobeIllustration(),
+                                            title: '把第一件衣服放进衣橱',
+                                            message: '拍照或从相册选择，建立你的单品记录。',
+                                            action: FilledButton.icon(
+                                              onPressed: _openNewItem,
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: const Color(
+                                                  0xFF805A3B,
+                                                ),
+                                                foregroundColor: Colors.white,
+                                                minimumSize: const Size(0, 48),
                                                 padding:
                                                     const EdgeInsets.symmetric(
-                                                      horizontal: 14,
+                                                      horizontal: 20,
+                                                      vertical: 12,
                                                     ),
-                                                child: Row(
-                                                  children: [
-                                                    Expanded(
-                                                      child: Text(
-                                                        _sortLabel(value),
-                                                        style: TextStyle(
-                                                          fontSize: 13,
-                                                          fontWeight:
-                                                              _sort == value
-                                                              ? FontWeight.w500
-                                                              : FontWeight.w400,
-                                                          color: const Color(
-                                                            0xFF514A42,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    if (_sort == value)
-                                                      const Icon(
-                                                        Icons.check_rounded,
-                                                        size: 16,
-                                                        color: Color(
-                                                          0xFF805A3B,
-                                                        ),
-                                                      ),
-                                                  ],
+                                                textStyle: const TextStyle(
+                                                  fontSize: 14,
+                                                ),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(16),
                                                 ),
                                               ),
-                                          ],
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 4,
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  _sortLabel(_sort),
-                                                  style: const TextStyle(
-                                                    fontSize: 12,
-                                                    color: Color(0xFF68635D),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 4),
-                                                const Icon(
-                                                  Icons
-                                                      .keyboard_arrow_down_rounded,
-                                                  size: 16,
-                                                  color: Color(0xFF807B74),
-                                                ),
-                                              ],
+                                              icon: const Icon(
+                                                Icons.add,
+                                                size: 18,
+                                              ),
+                                              label: const Text('添加第一件衣物'),
                                             ),
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: LayoutBuilder(
-                                      builder: (context, constraints) {
-                                        final columns =
-                                            constraints.maxWidth < 280
-                                            ? 1
-                                            : (constraints.maxWidth / 200)
-                                                  .floor()
-                                                  .clamp(2, 6);
-                                        final cardWidth =
-                                            (constraints.maxWidth -
-                                                40 -
-                                                (columns - 1) * 12) /
-                                            columns;
-                                        // Square photos retain the original collection density.
-                                        final textScale =
-                                            MediaQuery.textScalerOf(
-                                              context,
-                                            ).scale(1);
-                                        return GridView.builder(
+                                        )
+                                      else if (filtered.isEmpty)
+                                        const SliverFillRemaining(
+                                          hasScrollBody: false,
+                                          child: EmptyState(
+                                            icon: Icons.search_off,
+                                            title: '这个分类还没有衣物',
+                                            message: '添加衣物时选择此分类，或切换分类查看。',
+                                          ),
+                                        )
+                                      else
+                                        SliverPadding(
                                           padding: const EdgeInsets.fromLTRB(
                                             20,
                                             0,
                                             20,
                                             96,
                                           ),
-                                          gridDelegate:
-                                              SliverGridDelegateWithFixedCrossAxisCount(
-                                                crossAxisCount: columns,
-                                                mainAxisSpacing: 20,
-                                                crossAxisSpacing: 12,
-                                                mainAxisExtent:
-                                                    cardWidth + 60 * textScale,
-                                              ),
-                                          itemCount: filtered.length,
-                                          itemBuilder: (context, index) {
-                                            final item = filtered[index];
-                                            final tagNames = tags
-                                                .where(
-                                                  (tag) => item.tagIds.contains(
-                                                    tag.id,
-                                                  ),
-                                                )
-                                                .map((tag) => tag.name)
-                                                .join(' · ');
-                                            return SelectableRecord(
-                                              selecting: _selecting,
-                                              selected: _selectedRecords
-                                                  .contains(item.id),
-                                              onEnter: () =>
-                                                  _toggleRecord(item.id),
-                                              onToggle: () =>
-                                                  _toggleRecord(item.id),
-                                              child: Material(
-                                                color: Colors.transparent,
-                                                child: InkWell(
+                                          sliver: SliverGrid.builder(
+                                            itemCount: filtered.length,
+                                            gridDelegate:
+                                                SliverGridDelegateWithFixedCrossAxisCount(
+                                                  crossAxisCount: columns,
+                                                  mainAxisSpacing: 20,
+                                                  crossAxisSpacing: 12,
+                                                  mainAxisExtent:
+                                                      cardWidth * 1.15 +
+                                                      60 * textScale,
+                                                ),
+                                            itemBuilder: (context, index) {
+                                              final item = filtered[index];
+                                              final tagNames = tags
+                                                  .where(
+                                                    (tag) => item.tagIds
+                                                        .contains(tag.id),
+                                                  )
+                                                  .map((tag) => tag.name)
+                                                  .join(' · ');
+                                              return SelectableRecord(
+                                                selecting: _selecting,
+                                                selected: _selectedRecords
+                                                    .contains(item.id),
+                                                onEnter: () =>
+                                                    _toggleRecord(item.id),
+                                                onToggle: () =>
+                                                    _toggleRecord(item.id),
+                                                child: Material(
+                                                  color: Colors.white,
                                                   borderRadius:
-                                                      BorderRadius.circular(12),
-                                                  onTap: () {
-                                                    _exitTagEditing();
-                                                    Navigator.push(
-                                                      context,
-                                                      MaterialPageRoute(
-                                                        builder: (_) =>
-                                                            ItemDetailScreen(
-                                                              item: item,
+                                                      BorderRadius.circular(24),
+                                                  child: InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          24,
+                                                        ),
+                                                    onTap: () {
+                                                      _exitTagEditing();
+                                                      Navigator.push(
+                                                        context,
+                                                        MaterialPageRoute(
+                                                          builder: (_) =>
+                                                              ItemDetailScreen(
+                                                                item: item,
+                                                              ),
+                                                        ),
+                                                      );
+                                                    },
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                            10,
+                                                          ),
+                                                      child: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Expanded(
+                                                            child: Stack(
+                                                              children: [
+                                                                Positioned.fill(
+                                                                  child: ItemImage(
+                                                                    path: item
+                                                                        .imagePath,
+                                                                    radius: 20,
+                                                                    fit: BoxFit
+                                                                        .cover,
+                                                                    backgroundColor:
+                                                                        const Color(
+                                                                          0xFFF0EDE7,
+                                                                        ),
+                                                                  ),
+                                                                ),
+                                                                Positioned(
+                                                                  top: 10,
+                                                                  right: 10,
+                                                                  child: _ItemColorDot(
+                                                                    colorName:
+                                                                        item.color,
+                                                                  ),
+                                                                ),
+                                                              ],
                                                             ),
-                                                      ),
-                                                    );
-                                                  },
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      AspectRatio(
-                                                        aspectRatio: 1,
-                                                        child: ItemImage(
-                                                          path: item.imagePath,
-                                                          radius: 12,
-                                                          fit: BoxFit.cover,
-                                                          backgroundColor:
-                                                              Colors.white,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(
-                                                        height: 10,
-                                                      ),
-                                                      Text(
-                                                        item.name,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: const TextStyle(
-                                                          fontSize: 14,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          color: Color(
-                                                            0xFF2D2C29,
                                                           ),
-                                                        ),
-                                                      ),
-                                                      const SizedBox(height: 3),
-                                                      Text(
-                                                        tagNames.isEmpty
-                                                            ? '未分类'
-                                                            : tagNames,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: const TextStyle(
-                                                          fontSize: 12,
-                                                          color: Color(
-                                                            0xFF807B74,
+                                                          const SizedBox(
+                                                            height: 11,
                                                           ),
-                                                        ),
+                                                          Text(
+                                                            item.name,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize: 15,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w700,
+                                                                  color: Color(
+                                                                    0xFF302B27,
+                                                                  ),
+                                                                ),
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 3,
+                                                          ),
+                                                          Text(
+                                                            tagNames.isEmpty
+                                                                ? '未分类'
+                                                                : tagNames,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize: 12,
+                                                                  color: Color(
+                                                                    0xFF9A9188,
+                                                                  ),
+                                                                ),
+                                                          ),
+                                                        ],
                                                       ),
-                                                    ],
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            );
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              );
-                            },
-                          ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             );
           },
         ),
@@ -730,31 +642,53 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
 
   Future<void> _openNewItem() async {
     _exitTagEditing();
+    final database = ref.read(databaseProvider);
     final batch = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.add_a_photo_outlined),
-              title: const Text('录入单品'),
-              subtitle: const Text('一件衣物，可添加多张照片'),
-              onTap: () => Navigator.pop(context, false),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('批量录入'),
-              subtitle: const Text('一张照片对应一件衣物，也可继续上次草稿'),
-              onTap: () => Navigator.pop(context, true),
-            ),
-            const SizedBox(height: 12),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.add_a_photo_outlined),
+                title: const Text('录入单品'),
+                subtitle: const Text('一件衣物，可添加多张照片'),
+                onTap: () => Navigator.pop(context, false),
+              ),
+              Consumer(
+                builder: (context, ref, _) {
+                  final drafts = ref.watch(batchImportProvider);
+                  final remaining =
+                      drafts.asData?.value
+                          .where((draft) => !draft.submitted)
+                          .length ??
+                      0;
+                  return ListTile(
+                    leading: Icon(
+                      remaining > 0
+                          ? Icons.edit_note
+                          : Icons.photo_library_outlined,
+                    ),
+                    title: Text(remaining > 0 ? '继续录入 · $remaining 件' : '批量录入'),
+                    subtitle: Text(remaining > 0 ? '继续编辑本机草稿' : '一张照片对应一件衣物'),
+                    onTap: () => Navigator.pop(context, true),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
     );
-    if (batch == null || !mounted) return;
+    if (batch == null ||
+        !mounted ||
+        !identical(database, ref.read(databaseProvider))) {
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -777,7 +711,7 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(AppNotice(message: message));
   }
 
   Future<void> _reorderTags(
@@ -841,19 +775,251 @@ class _WardrobeScreenState extends ConsumerState<WardrobeScreen> {
   }
 }
 
-class _WardrobeLogo extends StatelessWidget {
-  const _WardrobeLogo();
+class _WardrobeOverview extends StatelessWidget {
+  const _WardrobeOverview({
+    required this.items,
+    required this.outfits,
+    required this.onTap,
+  });
+
+  final List<WardrobeItem> items;
+  final AsyncValue<List<Outfit>> outfits;
+  final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 30,
-    height: 30,
-    child: const Icon(
-      Icons.checkroom_rounded,
-      color: Color(0xFF9A7546),
-      size: 21,
+  Widget build(BuildContext context) {
+    final outfitRows = outfits.asData?.value;
+    final wardrobeIds = items.map((item) => item.id).toSet();
+    final utilizedIds = outfitRows == null
+        ? <String>{}
+        : outfitRows
+              .expand((outfit) => outfit.entries)
+              .map((entry) => entry.itemId)
+              .whereType<String>()
+              .where(wardrobeIds.contains)
+              .toSet();
+    final utilizedCount = utilizedIds.length;
+    final utilization = items.isEmpty
+        ? 0
+        : (utilizedCount * 100 / items.length).round();
+    final assistant = _OverviewCard(
+      color: const Color(0xFF4A324E),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const AssistantScreen()),
+      ),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.auto_awesome_outlined, size: 18, color: Color(0xFFF1E4F0)),
+          SizedBox(height: 7),
+          Text(
+            '衣橱助手',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+    final stats = _OverviewCard(
+      color: Colors.white,
+      onTap: onTap,
+      child: Row(
+        children: [
+          Flexible(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0EDE7),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${items.length}',
+                        style: const TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF382F29),
+                        ),
+                      ),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '总单品',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF72685E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '搭配利用率',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF382F29),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Text(
+                      outfitRows == null ? '—' : '$utilization%',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF476953),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 14,
+                      color: Color(0xFF887E74),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: outfitRows == null || items.isEmpty
+                        ? 0
+                        : utilizedCount / items.length,
+                    minHeight: 5,
+                    backgroundColor: const Color(0xFFF0EDE7),
+                    color: const Color(0xFF71927E),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  outfitRows == null
+                      ? '正在统计'
+                      : '已搭配 $utilizedCount 件 · 未搭配 ${items.length - utilizedCount} 件',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xFF72685E),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return CollectionHeaderCards(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: assistant),
+          const SizedBox(width: 10),
+          Expanded(flex: 2, child: stats),
+        ],
+      ),
+    );
+  }
+}
+
+class _OverviewCard extends StatelessWidget {
+  const _OverviewCard({
+    required this.color,
+    required this.onTap,
+    required this.child,
+  });
+
+  final Color color;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: color,
+    borderRadius: BorderRadius.circular(18),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 86),
+        child: Padding(padding: const EdgeInsets.all(12), child: child),
+      ),
     ),
   );
+}
+
+class _ItemColorDot extends StatelessWidget {
+  const _ItemColorDot({required this.colorName});
+  final String? colorName;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = colorName?.toLowerCase() ?? '';
+    if (name.trim().isEmpty) return const SizedBox.shrink();
+    final color = name.contains('藏青') || name.contains('navy')
+        ? const Color(0xFF35445C)
+        : name.contains('蓝') || name.contains('blue')
+        ? const Color(0xFF7393B5)
+        : name.contains('粉') || name.contains('pink')
+        ? const Color(0xFFD99DAB)
+        : name.contains('黑') || name.contains('black')
+        ? const Color(0xFF302E2C)
+        : name.contains('米') || name.contains('cream') || name.contains('beige')
+        ? const Color(0xFFD6C6AA)
+        : name.contains('白') || name.contains('white')
+        ? const Color(0xFFFDFCF9)
+        : name.contains('灰') || name.contains('gray') || name.contains('grey')
+        ? const Color(0xFF9B9B98)
+        : name.contains('绿') || name.contains('green')
+        ? const Color(0xFF718C70)
+        : name.contains('红') || name.contains('red')
+        ? const Color(0xFFB85C55)
+        : name.contains('橙') || name.contains('orange')
+        ? const Color(0xFFD58A51)
+        : name.contains('黄') || name.contains('yellow')
+        ? const Color(0xFFD0B451)
+        : name.contains('棕') || name.contains('咖') || name.contains('brown')
+        ? const Color(0xFF8E654D)
+        : name.contains('紫') || name.contains('purple')
+        ? const Color(0xFF8E769C)
+        : const Color(0xFFB8B1A6);
+    return Container(
+      width: 15,
+      height: 15,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
+      ),
+    );
+  }
 }
 
 class _WardrobeIllustration extends StatelessWidget {
@@ -928,410 +1094,4 @@ class _WardrobeIllustrationPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _WardrobeIllustrationPainter oldDelegate) =>
       false;
-}
-
-class _TagRow extends StatelessWidget {
-  const _TagRow({
-    required this.tags,
-    required this.selectedId,
-    required this.allLabel,
-    required this.onSelect,
-    required this.onAdd,
-    required this.onEdit,
-    required this.onDelete,
-    required this.editing,
-    required this.onStartEditing,
-    required this.onStartEditingTag,
-    required this.onReorder,
-  });
-  final List<WardrobeTag> tags;
-  final String? selectedId;
-  final String allLabel;
-  final ValueChanged<String?> onSelect;
-  final VoidCallback onAdd;
-  final ValueChanged<WardrobeTag> onEdit;
-  final ValueChanged<WardrobeTag> onDelete;
-  final bool editing;
-  final VoidCallback onStartEditing;
-  final ValueChanged<WardrobeTag> onStartEditingTag;
-  final ReorderCallback onReorder;
-
-  @override
-  Widget build(BuildContext context) {
-    if (editing || tags.isNotEmpty) {
-      return SizedBox(
-        height: 48,
-        child: Row(
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: _ManagedChip(
-                label: allLabel,
-                selected: selectedId == null,
-                onTap: () => onSelect(null),
-              ),
-            ),
-            Expanded(
-              child: ReorderableListView.builder(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                itemCount: tags.length,
-                onReorderItem: onReorder,
-                onReorderStart: (_) => onStartEditing(),
-                buildDefaultDragHandles: false,
-                proxyDecorator: (child, index, animation) => Material(
-                  color: Colors.transparent,
-                  elevation: 0,
-                  child: IgnorePointer(child: child),
-                ),
-                itemBuilder: (context, index) {
-                  final tag = tags[index];
-                  return ReorderableDelayedDragStartListener(
-                    key: ValueKey(tag.id),
-                    index: index,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 3,
-                      ),
-                      child: _ManagedChip(
-                        label: tag.name,
-                        selected: selectedId == tag.id,
-                        editing: editing,
-                        onTap: () => editing ? onEdit(tag) : onSelect(tag.id),
-                        onDelete: () => onDelete(tag),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            IgnorePointer(
-              ignoring: editing,
-              child: Opacity(
-                opacity: editing ? 0 : 1,
-                child: TextButton.icon(
-                  onPressed: onAdd,
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFF817A72),
-                    minimumSize: const Size(48, 44),
-                    textStyle: const TextStyle(fontSize: 13),
-                  ),
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('添加分类'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    return SizedBox(
-      height: 48,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          _ManagedChip(
-            label: allLabel,
-            selected: selectedId == null,
-            onTap: () => onSelect(null),
-          ),
-          ...tags.map(
-            (tag) => _ManagedChip(
-              label: tag.name,
-              selected: selectedId == tag.id,
-              onTap: () => onSelect(tag.id),
-              onLongPress: () => onStartEditingTag(tag),
-              onDelete: () => onDelete(tag),
-            ),
-          ),
-          TextButton.icon(
-            onPressed: onAdd,
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFF817A72),
-              minimumSize: const Size(48, 44),
-              textStyle: const TextStyle(fontSize: 13),
-            ),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('添加分类'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DetailTags extends StatelessWidget {
-  const _DetailTags({
-    required this.tags,
-    required this.selectedId,
-    required this.onSelect,
-    required this.onAdd,
-    required this.onEdit,
-    required this.onDelete,
-    required this.editing,
-    required this.onStartEditing,
-    required this.onStartEditingTag,
-    required this.onReorder,
-  });
-  final List<WardrobeTag> tags;
-  final String? selectedId;
-  final ValueChanged<String?> onSelect;
-  final VoidCallback onAdd;
-  final ValueChanged<WardrobeTag> onEdit;
-  final ValueChanged<WardrobeTag> onDelete;
-  final bool editing;
-  final VoidCallback onStartEditing;
-  final ValueChanged<WardrobeTag> onStartEditingTag;
-  final ReorderCallback onReorder;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 104,
-    height: 360,
-    child: Container(
-      margin: const EdgeInsets.fromLTRB(10, 4, 0, 0),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: _ManagedChip(
-              label: '全部',
-              selected: selectedId == null,
-              vertical: true,
-              onTap: () => onSelect(null),
-            ),
-          ),
-          Expanded(
-            child: ReorderableListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              footer: IgnorePointer(
-                ignoring: editing,
-                child: Opacity(
-                  opacity: editing ? 0 : 1,
-                  child: IconButton(
-                    onPressed: onAdd,
-                    icon: const Icon(Icons.add, size: 20),
-                    tooltip: '添加细分标签',
-                  ),
-                ),
-              ),
-              itemCount: tags.length,
-              onReorderItem: onReorder,
-              onReorderStart: (_) => onStartEditing(),
-              buildDefaultDragHandles: false,
-              proxyDecorator: (child, index, animation) => Material(
-                color: Colors.transparent,
-                elevation: 0,
-                child: IgnorePointer(child: child),
-              ),
-              itemBuilder: (context, index) {
-                final tag = tags[index];
-                return ReorderableDelayedDragStartListener(
-                  key: ValueKey(tag.id),
-                  index: index,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
-                    ),
-                    child: _ManagedChip(
-                      label: tag.name,
-                      selected: selectedId == tag.id,
-                      vertical: true,
-                      editing: editing,
-                      onTap: () => editing ? onEdit(tag) : onSelect(tag.id),
-                      onDelete: () => onDelete(tag),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _EditModeDragListener extends StatefulWidget {
-  const _EditModeDragListener({
-    required this.onEnterEditMode,
-    required this.child,
-  });
-
-  final VoidCallback onEnterEditMode;
-  final Widget child;
-
-  @override
-  State<_EditModeDragListener> createState() => _EditModeDragListenerState();
-}
-
-class _EditModeDragListenerState extends State<_EditModeDragListener> {
-  Timer? _timer;
-  Offset? _downPosition;
-
-  void _cancelTimer() {
-    _timer?.cancel();
-    _timer = null;
-  }
-
-  @override
-  void dispose() {
-    _cancelTimer();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (event) {
-      _downPosition = event.position;
-      _cancelTimer();
-      _timer = Timer(const Duration(milliseconds: 320), widget.onEnterEditMode);
-    },
-    onPointerMove: (event) {
-      if (_downPosition != null &&
-          (event.position - _downPosition!).distance > 18) {
-        _cancelTimer();
-      }
-    },
-    onPointerUp: (_) => _cancelTimer(),
-    onPointerCancel: (_) => _cancelTimer(),
-    child: widget.child,
-  );
-}
-
-class _FourCharacterLabel extends StatelessWidget {
-  const _FourCharacterLabel({required this.label, required this.color});
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    const maxLineWidth = 8; // 一个汉字占 2 格；英文、数字和常见符号占 1 格。
-    final lines = <String>[];
-    var line = '';
-    var width = 0;
-    for (final rune in label.runes) {
-      final character = String.fromCharCode(rune);
-      final characterWidth = rune <= 0x7f ? 1 : 2;
-      if (width + characterWidth > maxLineWidth && line.isNotEmpty) {
-        lines.add(line);
-        line = '';
-        width = 0;
-        if (lines.length == 2) break;
-      }
-      line += character;
-      width += characterWidth;
-    }
-    if (line.isNotEmpty && lines.length < 2) lines.add(line);
-    return Text(
-      lines.join('\n'),
-      maxLines: 2,
-      textAlign: TextAlign.center,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: color,
-        fontSize: 12,
-        height: 1.15,
-        letterSpacing: 0,
-      ),
-    );
-  }
-}
-
-class _ManagedChip extends StatelessWidget {
-  const _ManagedChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.onLongPress,
-    this.onDelete,
-    this.vertical = false,
-    this.editing = false,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-  final VoidCallback? onDelete;
-  final bool vertical;
-  final bool editing;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    const selectedBackground = Color(0xFFEAE2D7);
-    const unselectedBackground = Color(0xFFF7F5F1);
-    const selectedText = Color(0xFF5C3A20);
-    const unselectedText = Color(0xFF77736D);
-    final chip = Material(
-      color: selected ? selectedBackground : unselectedBackground,
-      shape: vertical
-          ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))
-          : const StadiumBorder(),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(vertical ? 12 : 22),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: vertical ? 6 : 14,
-            vertical: 6,
-          ),
-          child: SizedBox(
-            width: vertical ? double.infinity : null,
-            child: vertical
-                ? _FourCharacterLabel(
-                    label: label,
-                    color: selected ? selectedText : unselectedText,
-                  )
-                : Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected ? selectedText : unselectedText,
-                      fontSize: 13,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: vertical ? 7 : 4, vertical: 3),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          chip,
-          if (editing && onDelete != null)
-            Positioned(
-              right: -5,
-              top: -5,
-              child: InkResponse(
-                onTap: onDelete,
-                radius: 12,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.error,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: unselectedBackground, width: 1.5),
-                  ),
-                  child: const Padding(
-                    padding: EdgeInsets.all(2),
-                    child: Icon(Icons.close, size: 12, color: Colors.white),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }

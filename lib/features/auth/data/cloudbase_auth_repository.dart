@@ -224,7 +224,7 @@ class CloudBaseAuthRepository implements AuthRepository, AuthSessionEvents {
         id: _requiredString(response, 'sub'),
         // 登录标识只用于认证，资料必须以云端 user_profiles 为准。
         username: normalizedIdentifier,
-        nickname: '叠序用户',
+        nickname: '翻翻用户',
         email: normalizedIdentifier.contains('@') ? normalizedIdentifier : '',
         emailVerified: true,
         createdAt: DateTime.now().toUtc(),

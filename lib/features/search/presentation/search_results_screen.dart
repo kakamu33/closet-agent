@@ -74,7 +74,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
                         color: colors.surfaceContainerHighest.withValues(
                           alpha: .55,
                         ),
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: colors.outlineVariant.withValues(alpha: .55),
                         ),
@@ -86,7 +86,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
                           Icon(
                             Icons.search_rounded,
                             color: colors.primary,
-                            size: 22,
+                            size: 18,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -105,6 +105,7 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
                               ),
                               child: TextField(
                                 controller: _controller,
+                                style: const TextStyle(fontSize: 14),
                                 autofocus: true,
                                 textInputAction: TextInputAction.search,
                                 decoration: const InputDecoration(
@@ -350,7 +351,7 @@ class _OutfitResults extends StatelessWidget {
             .map((id) => tagNames[id])
             .whereType<String>();
         return InkWell(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(12),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(

@@ -247,7 +247,7 @@ class AppDatabase implements SyncJournal, SyncCoordinator {
     userId == null
         ? 'diexu.db'
         : 'diexu_${base64Url.encode(utf8.encode(userId!))}.db',
-    version: 20,
+    version: 21,
     onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
     onCreate: (db, version) async {
       await _createSyncTable(db);
@@ -277,6 +277,14 @@ class AppDatabase implements SyncJournal, SyncCoordinator {
       }
     },
     onUpgrade: (db, oldVersion, newVersion) async {
+      if (oldVersion >= 4 && oldVersion < 21) {
+        final columns = await db.rawQuery('PRAGMA table_info(user_profile)');
+        if (!columns.any((row) => row['name'] == 'styling_preferences_json')) {
+          await db.execute(
+            "ALTER TABLE user_profile ADD COLUMN styling_preferences_json TEXT NOT NULL DEFAULT '{}'",
+          );
+        }
+      }
       if (oldVersion < 18) await _createSyncTable(db);
       if (oldVersion < 2) {
         await db.execute(
@@ -536,7 +544,7 @@ class AppDatabase implements SyncJournal, SyncCoordinator {
 
   Future<void> _createProfileTable(Database db) async {
     await db.execute('''CREATE TABLE IF NOT EXISTS user_profile(
-      id TEXT PRIMARY KEY, nickname TEXT NOT NULL, signature TEXT NOT NULL, avatar_path TEXT
+      id TEXT PRIMARY KEY, nickname TEXT NOT NULL, signature TEXT NOT NULL, avatar_path TEXT, styling_preferences_json TEXT NOT NULL DEFAULT '{}'
     )''');
   }
 

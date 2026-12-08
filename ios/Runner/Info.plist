@@ -2,12 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array><string>$(PRODUCT_BUNDLE_IDENTIFIER).photoProcessing</string></array>
+	<key>UIBackgroundModes</key>
+	<array><string>processing</string></array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Diexu</string>
+	<string>翻翻</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +19,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>diexu</string>
+	<string>翻翻</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,9 +31,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>叠序需要使用相机拍摄衣物、搭配照片或个人头像。</string>
+	<string>翻翻需要使用相机拍摄衣物、搭配照片或个人头像。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>将你选择的衣物照片或 AI 修图结果保存到相册</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>叠序需要访问照片，以选择衣物、搭配照片或个人头像。</string>
+	<string>翻翻需要访问照片，以选择衣物、搭配照片或个人头像。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

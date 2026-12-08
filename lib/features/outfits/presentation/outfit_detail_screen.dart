@@ -1,3 +1,6 @@
+import 'try_on_screen.dart';
+import 'outfit_canvas.dart';
+import '../../../core/widgets/app_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/detail_layout.dart';
@@ -56,7 +59,7 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('删除失败，请重试')));
+        ).showSnackBar(AppNotice(message: '删除失败，请重试'));
       }
     } finally {
       if (mounted) setState(() => _deleting = false);
@@ -98,6 +101,16 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         actions: [
+          TextButton(
+            onPressed: _deleting
+                ? null
+                : () => openTryOn(
+                    context,
+                    title: _outfit.name,
+                    entries: _outfit.entries,
+                  ),
+            child: const Text('试穿'),
+          ),
           IconButton(
             tooltip: '编辑搭配',
             onPressed: _deleting ? null : _edit,
@@ -114,20 +127,36 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
             ),
             itemBuilder: (_) => const [
               PopupMenuItem(
+                value: 'copy',
+                child: Text('复制后调整', style: TextStyle(fontSize: 14)),
+              ),
+              PopupMenuItem(
                 value: 'delete',
                 child: Text('删除搭配', style: TextStyle(fontSize: 14)),
               ),
             ],
-            onSelected: (_) => _delete(),
+            onSelected: (action) {
+              if (action == 'copy') {
+                Navigator.push<Outfit>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => OutfitFormScreen(copyFrom: _outfit),
+                  ),
+                );
+              } else if (action == 'delete') {
+                _delete();
+              }
+            },
           ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
         children: [
-          DetailPhotoGallery(
-            paths: _outfit.photos.isNotEmpty ? _outfit.photos : entryPhotos,
-          ),
+          if (_outfit.photos.isEmpty && entryPhotos.isNotEmpty)
+            ZoomableOutfitCanvas(entries: _outfit.entries, height: 300)
+          else
+            DetailPhotoGallery(paths: _outfit.photos),
           DetailHeading(
             title: _outfit.name,
             category: tagNames.join(' · '),
@@ -136,8 +165,8 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
           if (_outfit.photos.isEmpty && entryPhotos.isNotEmpty) ...[
             const SizedBox(height: 6),
             const Text(
-              '单品照片',
-              style: TextStyle(fontSize: 11, color: Color(0xFF918A82)),
+              '搭配画布',
+              style: TextStyle(fontSize: 11, color: Color(0xFF706A62)),
             ),
           ],
           DetailSectionTitle(
@@ -187,7 +216,7 @@ class _OutfitDetailScreenState extends ConsumerState<OutfitDetailScreen> {
                             status,
                             style: const TextStyle(
                               fontSize: 12,
-                              color: Color(0xFF807B74),
+                              color: Color(0xFF706A62),
                             ),
                           ),
                     trailing: item == null
