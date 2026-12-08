@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+const {PGlite}=await import(process.env.PGLITE_MODULE ?? '@electric-sql/pglite');
+test('durable recognition queue isolates accounts, limits concurrency, fences cancellation and retries',async()=>{
+ const pg=new PGlite();
+ try {
+  await pg.exec(`CREATE ROLE authenticated; CREATE ROLE anon; CREATE ROLE service_role BYPASSRLS; CREATE SCHEMA auth;
+   CREATE TABLE auth.users(id bigint PRIMARY KEY); INSERT INTO auth.users VALUES(123),(456);
+   CREATE FUNCTION auth.uid() RETURNS text LANGUAGE sql AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'') $$;
+   CREATE FUNCTION public.closet_account_active() RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$ SELECT EXISTS(SELECT 1 FROM auth.users WHERE id::text=auth.uid()) $$;
+   GRANT USAGE ON SCHEMA auth TO authenticated,anon,service_role;`);
+  await pg.exec(await readFile(new URL('../../database/migrations/007_recognition_tasks.sql',import.meta.url),'utf8'));
+  const admin=async(a,p={})=>{await pg.exec('RESET ROLE; SET ROLE service_role');return (await pg.query('SELECT public.closet_recognition_admin($1,$2) AS r',[a,JSON.stringify(p)])).rows[0].r;};
+  const own=async(uid,a,ids)=>{await pg.exec(`RESET ROLE; SET ROLE authenticated; SELECT set_config('request.jwt.claim.sub','${uid}',false)`);return (await pg.query('SELECT public.closet_recognition_tasks($1,$2) AS r',[a,JSON.stringify({ids})])).rows[0].r;};
+  const make=(owner='123')=>({id:randomUUID(),user_id:owner,draft_id:'draft',revision:'a'.repeat(64),input:{image_refs:['ref']}});
+  const a=make(),b=make(),c=make('456');
+  await admin('enqueue',a);await admin('enqueue',b);await admin('enqueue',c);
+  assert.equal((await admin('enqueue',a)).id,a.id);
+  await assert.rejects(admin('enqueue',{...a,user_id:'456'}),/mismatch/);
+  assert.deepEqual((await own('456','status',[a.id])).tasks,[]);
+  await pg.exec('RESET ROLE; SET ROLE authenticated');
+  await assert.rejects(pg.query('SELECT public.closet_recognition_admin($1,$2)',['claim','{}']),/permission/);
+  await assert.rejects(pg.query('SELECT * FROM public.closet_recognition_jobs'),/permission/);
+  const lease1=randomUUID(),lease2=randomUUID();
+  const first=await admin('claim',{lease_id:lease1});
+  const second=await admin('claim',{lease_id:lease2});
+  assert.equal(await admin('claim',{lease_id:randomUUID()}),null);
+  await own(first.user_id,'cancel',[first.id]);
+  assert.equal((await admin('finish',{id:first.id,lease_id:lease1,result:{suggestions:{name:'late'}}})).accepted,false);
+  assert.equal((await admin('finish',{id:second.id,lease_id:randomUUID(),result:{}})).accepted,false);
+  assert.equal((await admin('finish',{id:second.id,lease_id:lease2,result:{suggestions:{}}})).accepted,true);
+  const next=await admin('claim',{lease_id:randomUUID()});assert.ok(next);
+  await pg.exec(`RESET ROLE; UPDATE public.closet_recognition_jobs SET lease_until=now()-interval '1 second' WHERE id='${next.id}'`);
+  assert.equal(await admin('claim',{lease_id:randomUUID()}),null);
+  assert.equal((await own(next.user_id,'status',[next.id])).tasks[0].status,'failed');
+  const newJob=make();await admin('enqueue',newJob);
+  const activeLease=randomUUID();await admin('claim',{lease_id:activeLease});
+  await pg.exec('RESET ROLE; DELETE FROM auth.users WHERE id=123');
+  assert.equal(await admin('active',{id:newJob.id,lease_id:activeLease}),false);
+  await assert.rejects(own('123','status',[newJob.id]),/Active account/);
+ } finally {await pg.close();}
+});

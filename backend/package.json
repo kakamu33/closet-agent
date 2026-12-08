@@ -1,0 +1,14 @@
+{
+  "name": "closet-agent-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Wardrobe Agent backend; CloudBase adapter and provider-independent workflow",
+  "main": "src/adapters/cloudbase/handler.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "node scripts/package-cloudbase.js"
+  }
+}

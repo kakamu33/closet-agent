@@ -1,0 +1,1 @@
+{"name":"closet-wardrobe-agent","version":"1.0.0","private":true,"main":"index.js","engines":{"node":">=20"},"scripts":{"test":"node --test agent.test.js"}}

@@ -1,0 +1,7 @@
+{
+  "name": "closet-sync-database-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test versioned_sync.test.mjs"},
+  "devDependencies": {"@electric-sql/pglite": "0.5.16"}
+}

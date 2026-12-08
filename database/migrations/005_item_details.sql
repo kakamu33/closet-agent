@@ -1,0 +1,161 @@
+-- Deploy after 003. Additive; preserves all records and sync ownership/version checks.
+BEGIN;
+ALTER TABLE public.wardrobe_items ADD COLUMN IF NOT EXISTS details_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+CREATE OR REPLACE FUNCTION public.closet_sync_snapshot(p_collection text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE uid text := auth.uid()::text; t text; result jsonb;
+BEGIN
+  IF uid IS NULL OR NOT public.closet_account_active() THEN RAISE EXCEPTION 'Active account required' USING ERRCODE='42501'; END IF;
+  t := CASE p_collection WHEN 'items' THEN 'wardrobe_items' WHEN 'outfits' THEN 'outfits'
+    WHEN 'wardrobe_tags' THEN 'wardrobe_tags' WHEN 'outfit_tags' THEN 'outfit_tags' END;
+  IF t IS NULL THEN RAISE EXCEPTION 'Invalid collection'; END IF;
+  -- One SQL statement / one MVCC snapshot; no offset pagination of live rows.
+  EXECUTE format('SELECT jsonb_build_object(
+    ''rows'',coalesce((SELECT jsonb_agg(to_jsonb(t)||jsonb_build_object(''sync_version'',m.version))
+      FROM public.%I t JOIN public.closet_sync_entities m
+        ON m.user_id=t.user_id::text AND m.entity_id=t.id::text AND m.collection=$2
+      WHERE t.user_id::text=$1 AND NOT m.deleted),''[]''::jsonb),
+    ''versions'',coalesce((SELECT jsonb_object_agg(entity_id,version) FROM public.closet_sync_entities WHERE user_id=$1 AND collection=$2),''{}''::jsonb),
+    ''deleted'',coalesce((SELECT jsonb_agg(entity_id) FROM public.closet_sync_entities WHERE user_id=$1 AND collection=$2 AND deleted),''[]''::jsonb))',t)
+    INTO result USING uid,p_collection;
+  RETURN result || jsonb_build_object('item_details',1);
+END $$;
+CREATE OR REPLACE FUNCTION public.closet_sync_apply(p_collection text,p_command jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE
+  uid text := auth.uid()::text; t text; op text := p_command->>'op'; mutation text := p_command->>'_mutation';
+  changes jsonb; v jsonb; payload jsonb; base jsonb:=coalesce(p_command->'_base','{}');
+  eid text; version_now bigint; expected bigint; gone boolean; exists_now boolean;
+  result jsonb; versions jsonb:='{}'; cols text; assignments text; affected integer;
+BEGIN
+  IF uid IS NULL OR NOT public.closet_account_active() THEN RAISE EXCEPTION 'Active account required' USING ERRCODE='42501'; END IF;
+  t := CASE p_collection WHEN 'items' THEN 'wardrobe_items' WHEN 'outfits' THEN 'outfits'
+    WHEN 'wardrobe_tags' THEN 'wardrobe_tags' WHEN 'outfit_tags' THEN 'outfit_tags' END;
+  IF t IS NULL OR op NOT IN ('save','delete','reorder') OR mutation IS NULL OR length(mutation)>100 THEN
+    RAISE EXCEPTION 'Invalid sync request';
+  END IF;
+  -- Serialize all account mutations, including cascaded reference cleanup and receipts.
+  PERFORM pg_advisory_xact_lock(hashtextextended('closet-sync/'||uid,0));
+  SELECT r.result INTO result FROM public.closet_sync_receipts r WHERE user_id=uid AND mutation_id=mutation;
+  IF FOUND THEN RETURN result; END IF;
+  IF op='delete' THEN
+    changes := CASE WHEN p_command ? 'ids' THEN p_command->'ids' ELSE jsonb_build_array(p_command->>'id') END;
+  ELSIF p_command ? 'values' THEN changes:=p_command->'values';
+  ELSE changes:=jsonb_build_array(p_command->'value'); END IF;
+  IF jsonb_typeof(changes)<>'array' OR jsonb_array_length(changes) NOT BETWEEN 1 AND 200 THEN RAISE EXCEPTION 'Invalid changes'; END IF;
+  IF op='reorder' AND p_collection NOT IN ('wardrobe_tags','outfit_tags') THEN RAISE EXCEPTION 'Invalid reorder'; END IF;
+
+  -- Check every version before changing any row; a multi-tag command is atomic.
+  FOR v IN SELECT value FROM jsonb_array_elements(changes) LOOP
+    eid:=CASE WHEN op='delete' THEN v#>>'{}' ELSE v->>'id' END;
+    IF eid IS NULL OR eid='' THEN RAISE EXCEPTION 'Missing entity id'; END IF;
+    PERFORM eid::uuid;
+    expected:=coalesce((base->>eid)::bigint,0);
+    SELECT version,deleted INTO version_now,gone FROM public.closet_sync_entities
+      WHERE user_id=uid AND collection=p_collection AND entity_id=eid;
+    exists_now:=FOUND;
+    IF NOT(op='delete' AND exists_now AND gone) AND
+       ((exists_now AND (gone OR version_now<>expected)) OR (NOT exists_now AND expected<>0)) THEN
+      RETURN jsonb_build_object('status','conflict','id',eid,'deleted',coalesce(gone,false),'version',coalesce(version_now,0));
+    END IF;
+  END LOOP;
+
+  -- Check same-owner live references, not merely a row's own user_id.
+  IF op='save' THEN FOR v IN SELECT value FROM jsonb_array_elements(changes) LOOP
+    IF p_collection IN ('wardrobe_tags','outfit_tags') THEN
+      IF length(btrim(coalesce(v->>'name',''))) NOT BETWEEN 1 AND 20 THEN RAISE EXCEPTION 'Invalid tag name'; END IF;
+      IF nullif(v->>'parent_id','') IS NOT NULL THEN
+        IF v->>'parent_id'=v->>'id' THEN RAISE EXCEPTION 'Tag cannot parent itself'; END IF;
+        EXECUTE format('SELECT count(*) FROM public.%I WHERE id::text=$1 AND user_id::text=$2 AND parent_id IS NULL',t)
+          INTO affected USING v->>'parent_id',uid;
+        IF affected<>1 THEN RAISE EXCEPTION 'Parent tag is unavailable'; END IF;
+      END IF;
+    ELSIF p_collection='items' THEN
+      payload:=coalesce(v->'image_paths_json','[]');
+      IF jsonb_typeof(payload)='string' THEN payload:=(payload#>>'{}')::jsonb; END IF;
+      IF jsonb_typeof(payload)<>'array' OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(payload) path
+        WHERE path !~ ('^storage://[^/]+/'||uid||'/[^/]+$')) THEN RAISE EXCEPTION 'Image ownership mismatch'; END IF;
+      payload:=coalesce(v->'tag_ids_json','[]');
+      IF jsonb_typeof(payload)='string' THEN payload:=(payload#>>'{}')::jsonb; END IF;
+      IF jsonb_typeof(payload)<>'array' THEN RAISE EXCEPTION 'Invalid tags'; END IF;
+      IF EXISTS(SELECT 1 FROM jsonb_array_elements_text(payload) x WHERE NOT EXISTS(
+        SELECT 1 FROM public.wardrobe_tags tag WHERE tag.id::text=x AND tag.user_id::text=uid)) THEN RAISE EXCEPTION 'Tag is unavailable'; END IF;
+    ELSE
+      IF EXISTS(SELECT 1 FROM (
+        SELECT path FROM jsonb_array_elements_text(coalesce(v->'photos','[]')) path
+        UNION ALL SELECT e->>'image_path' FROM jsonb_array_elements(coalesce(v->'entries','[]')) e WHERE e->>'image_path' IS NOT NULL
+      ) images WHERE path !~ ('^storage://[^/]+/'||uid||'/[^/]+$')) THEN RAISE EXCEPTION 'Image ownership mismatch'; END IF;
+      IF EXISTS(SELECT 1 FROM jsonb_array_elements_text(coalesce(v->'tags','[]')) x WHERE NOT EXISTS(
+        SELECT 1 FROM public.outfit_tags tag WHERE tag.id::text=x AND tag.user_id::text=uid)) THEN RAISE EXCEPTION 'Tag is unavailable'; END IF;
+      IF EXISTS(SELECT 1 FROM jsonb_array_elements(coalesce(v->'entries','[]')) e WHERE nullif(e->>'item_id','') IS NOT NULL AND NOT EXISTS(
+        SELECT 1 FROM public.wardrobe_items w JOIN public.closet_sync_entities m ON m.user_id=uid AND m.collection='items' AND m.entity_id=w.id::text AND NOT m.deleted
+        WHERE w.id::text=e->>'item_id' AND w.user_id::text=uid)) THEN RAISE EXCEPTION 'Outfit item is unavailable'; END IF;
+    END IF;
+  END LOOP; END IF;
+
+  FOR v IN SELECT value FROM jsonb_array_elements(changes) LOOP
+    eid:=CASE WHEN op='delete' THEN v#>>'{}' ELSE v->>'id' END;
+    IF op='delete' THEN
+      IF p_collection IN ('wardrobe_tags','outfit_tags') THEN
+        EXECUTE format('DELETE FROM public.%I WHERE user_id::text=$1 AND (id::text=$2 OR parent_id::text=$2)',t) USING uid,eid;
+      ELSE
+        EXECUTE format('DELETE FROM public.%I WHERE user_id::text=$1 AND id::text=$2',t) USING uid,eid;
+      END IF;
+      -- Deleting an absent id still leaves a tombstone, so a delayed create cannot resurrect it.
+      INSERT INTO public.closet_sync_entities(user_id,collection,entity_id,deleted) VALUES(uid,p_collection,eid,true)
+        ON CONFLICT(user_id,collection,entity_id) DO NOTHING;
+    ELSIF op='reorder' THEN
+      IF (v->>'sort_order')::bigint NOT BETWEEN 0 AND 2147483647 THEN RAISE EXCEPTION 'Invalid order'; END IF;
+      -- Use the existing two-phase reorder RPC for unique position constraints below.
+    ELSE
+      payload:=v||jsonb_build_object('user_id',uid,'deleted_at',null);
+      IF p_collection='items' THEN
+        payload:=jsonb_set(payload,'{image_paths_json}',CASE WHEN jsonb_typeof(v->'image_paths_json')='string' THEN (v->>'image_paths_json')::jsonb ELSE coalesce(v->'image_paths_json','[]') END);
+        payload:=jsonb_set(payload,'{tag_ids_json}',CASE WHEN jsonb_typeof(v->'tag_ids_json')='string' THEN (v->>'tag_ids_json')::jsonb ELSE coalesce(v->'tag_ids_json','[]') END);
+        payload:=jsonb_set(payload,'{details_json}',CASE WHEN jsonb_typeof(v->'details_json')='string' THEN (v->>'details_json')::jsonb ELSE coalesce(v->'details_json',(SELECT w.details_json FROM public.wardrobe_items w WHERE w.id::text=eid AND w.user_id::text=uid),'{}'::jsonb) END);
+        IF jsonb_typeof(payload->'details_json') <> 'object' THEN RAISE EXCEPTION 'Invalid item details'; END IF;
+        IF octet_length((payload->'details_json')::text)>32000 THEN RAISE EXCEPTION 'Item details too large'; END IF;
+        IF coalesce(payload#>>'{details_json,status}','ready') NOT IN ('ready','laundry','paused') THEN RAISE EXCEPTION 'Invalid clothing status'; END IF;
+        IF payload#>'{details_json,originals}' IS NOT NULL THEN
+          IF jsonb_typeof(payload#>'{details_json,originals}') <> 'object' THEN RAISE EXCEPTION 'Invalid image originals'; END IF;
+          IF EXISTS(SELECT 1 FROM jsonb_each_text(payload#>'{details_json,originals}') e
+            WHERE e.key !~ ('^storage://[^/]+/'||uid||'/') OR e.value !~ ('^storage://[^/]+/'||uid||'/'))
+          THEN RAISE EXCEPTION 'Original image is unavailable'; END IF;
+        END IF;
+        cols:='id,user_id,name,image_paths_json,tag_ids_json,brand,color,notes,currency,price,details_json,created_at,updated_at,deleted_at';
+      ELSIF p_collection='outfits' THEN
+        payload:=payload||jsonb_build_object('tags_json',coalesce(v->'tags','[]'),'cover_paths_json',coalesce(v->'photos','[]'),'entries_json',coalesce(v->'entries','[]'));
+        cols:='id,user_id,name,tags_json,cover_paths_json,entries_json,notes,created_at,updated_at,deleted_at';
+      ELSE
+        -- Two devices can independently choose the same next position. Allocate
+        -- new tag positions under the account lock; explicit reorders stay CAS.
+        IF NOT EXISTS(SELECT 1 FROM public.closet_sync_entities WHERE user_id=uid AND collection=p_collection AND entity_id=eid) THEN
+          EXECUTE format('SELECT coalesce(max(sort_order),-1)+1 FROM public.%I WHERE user_id::text=$1 AND parent_id::text IS NOT DISTINCT FROM $2',t)
+            INTO affected USING uid,nullif(v->>'parent_id','');
+          payload:=payload||jsonb_build_object('sort_order',affected);
+        ELSE
+          EXECUTE format('SELECT sort_order FROM public.%I WHERE id::text=$1 AND user_id::text=$2',t) INTO affected USING eid,uid;
+          payload:=payload||jsonb_build_object('sort_order',affected);
+        END IF;
+        cols:='id,user_id,name,parent_id,sort_order';
+      END IF;
+      SELECT string_agg(format('%I=EXCLUDED.%I',col,col),',') INTO assignments
+        FROM unnest(string_to_array(cols,',')) col WHERE col NOT IN ('id','user_id','created_at');
+      EXECUTE format('INSERT INTO public.%1$I (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::public.%1$I,$1)
+        ON CONFLICT(id) DO UPDATE SET %3$s WHERE %1$I.user_id::text=$2',t,cols,assignments) USING payload,uid;
+      GET DIAGNOSTICS affected=ROW_COUNT;
+      IF affected<>1 THEN RAISE EXCEPTION 'Entity ownership mismatch' USING ERRCODE='42501'; END IF;
+    END IF;
+  END LOOP;
+  IF op='reorder' THEN PERFORM public.reorder_closet_tags(t,changes); END IF;
+  FOR v IN SELECT value FROM jsonb_array_elements(changes) LOOP
+    eid:=CASE WHEN op='delete' THEN v#>>'{}' ELSE v->>'id' END;
+    SELECT version INTO version_now FROM public.closet_sync_entities WHERE user_id=uid AND collection=p_collection AND entity_id=eid;
+    versions:=versions||jsonb_build_object(eid,version_now);
+  END LOOP;
+  result:=jsonb_build_object('status','ok','versions',versions);
+  INSERT INTO public.closet_sync_receipts VALUES(uid,mutation,result);
+  RETURN result;
+END $$;
+NOTIFY pgrst, 'reload schema';
+COMMIT;
